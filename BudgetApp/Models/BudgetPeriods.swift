@@ -1,5 +1,21 @@
 import Foundation
 
+/// A budget amount that differs from the budget's usual one, from the period starting at `start`.
+struct BudgetAmountChange: Codable, Equatable {
+    var start: Date
+    var amount: Double
+    /// Just that one period; otherwise it and every later one (until the next change).
+    var onlyThisPeriod: Bool
+}
+
+/// Which periods an edited budget amount applies to.
+enum BudgetAmountScope: CaseIterable {
+    /// Every period, earlier ones included.
+    case all
+    case thisPeriod
+    case thisAndLater
+}
+
 extension Calendar {
     func startOfMonth(for date: Date) -> Date {
         self.date(from: dateComponents([.year, .month], from: date))!
@@ -69,14 +85,46 @@ extension Budget {
         (adjustments ?? []).filter { $0.date >= interval.start && $0.date < interval.end }.reduce(0) { $0 + $1.amount }
     }
 
+    var amountChanges: [BudgetAmountChange] {
+        get { (try? JSONDecoder().decode([BudgetAmountChange].self, from: Data(amountChangesRaw.utf8))) ?? [] }
+        set {
+            amountChangesRaw = newValue.isEmpty ? ""
+                : String(decoding: (try? JSONEncoder().encode(newValue.sorted { $0.start < $1.start })) ?? Data(), as: UTF8.self)
+        }
+    }
+
+    /// The amount for the period `interval`: a change for just that period, else the latest one
+    /// starting at or before it, else the usual `amount`. Nil when the budget has no amount.
+    func amount(for interval: DateInterval) -> Double? {
+        guard amount != nil else { return nil }
+        let changes = amountChanges
+        if let only = changes.last(where: { $0.onlyThisPeriod && $0.start == interval.start }) { return only.amount }
+        return changes.last { !$0.onlyThisPeriod && $0.start <= interval.start }?.amount ?? amount
+    }
+
+    /// Sets the amount for the period `interval` and, depending on `scope`, the others.
+    func setAmount(_ value: Double, for interval: DateInterval, scope: BudgetAmountScope) {
+        switch scope {
+        case .all:
+            amount = value
+            amountChanges = []
+        case .thisPeriod:
+            amountChanges = amountChanges.filter { !($0.onlyThisPeriod && $0.start == interval.start) }
+                + [BudgetAmountChange(start: interval.start, amount: value, onlyThisPeriod: true)]
+        case .thisAndLater:
+            amountChanges = amountChanges.filter { $0.start < interval.start }
+                + [BudgetAmountChange(start: interval.start, amount: value, onlyThisPeriod: false)]
+        }
+    }
+
     /// Leftover rolled in from the periods between `carryOverStart` and `interval`.
     func carryIn(to interval: DateInterval) -> Double {
-        guard carriesOver, period != .custom, let amount, let start = carryOverStart else { return 0 }
+        guard carriesOver, period != .custom, amount != nil, let start = carryOverStart else { return 0 }
         var current = self.interval(containing: start)
         var total = 0.0
         var steps = 0
         while current.start < interval.start && steps < 600 {
-            total += amount + transferred(in: current) - spent(in: current)
+            total += (amount(for: current) ?? 0) + transferred(in: current) - spent(in: current)
             if !carryOverspend { total = max(total, 0) }
             current = self.interval(containing: current.end)
             steps += 1
@@ -86,7 +134,7 @@ extension Budget {
 
     /// This period's amount plus transfers and anything carried over.
     func available(in interval: DateInterval) -> Double? {
-        amount.map { $0 + transferred(in: interval) + carryIn(to: interval) }
+        amount(for: interval).map { $0 + transferred(in: interval) + carryIn(to: interval) }
     }
 
     /// Days from `date` to the end of `interval`, counting that day; nil unless `date` is in the period.

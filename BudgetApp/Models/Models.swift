@@ -216,6 +216,8 @@ final class Budget {
     var carryOverStart: Date?
     /// Show the amount usable per day, with a bar for today, on this budget's row.
     var showsDaily: Bool = false
+    /// Amounts that differ from `amount` for some periods, as JSON `[BudgetAmountChange]`.
+    var amountChangesRaw: String = ""
 
     @Relationship(deleteRule: .nullify, inverse: \Entry.budget)
     var entries: [Entry]? = []

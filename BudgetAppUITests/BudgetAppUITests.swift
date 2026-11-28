@@ -171,6 +171,37 @@ final class BudgetAppUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["$1,250"].exists, "Dinner not restored")
     }
 
+    func testChangeBudgetAmountForThisPeriodOnly() {
+        app.buttons["預算"].firstMatch.tap()
+        app.buttons["新增預算"].tap()
+        let budgetName = app.textFields["名稱，例如 午餐"]
+        XCTAssertTrue(budgetName.waitForExistence(timeout: 5))
+        budgetName.tap(); budgetName.typeText("範例")
+        let amount = app.textFields["金額"]
+        amount.tap(); amount.typeText("1000")
+        app.buttons["儲存"].tap()
+
+        app.staticTexts["範例"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["$1,000"].waitForExistence(timeout: 5))
+        app.buttons["編輯"].tap()
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        amount.tap()
+        amount.press(forDuration: 1.0)
+        if app.menuItems["全選"].waitForExistence(timeout: 2) { app.menuItems["全選"].tap() }
+        else if app.menuItems["Select All"].exists { app.menuItems["Select All"].tap() }
+        amount.typeText("1500")
+        app.buttons["儲存"].tap()
+        let onlyThis = app.buttons["只改這期"]
+        XCTAssertTrue(onlyThis.waitForExistence(timeout: 5), "no choice of periods")
+        XCTAssertTrue(app.buttons["這期和之後"].exists)
+        XCTAssertTrue(app.buttons["包含之前全部一起改"].exists)
+        snapshot("b1-amount-scope")
+        onlyThis.tap()
+        XCTAssertTrue(app.staticTexts["$1,500"].waitForExistence(timeout: 5), "this period not changed")
+        app.buttons["上一期"].tap()
+        XCTAssertTrue(app.staticTexts["$1,000"].waitForExistence(timeout: 5), "last period changed too")
+    }
+
     func testSplitAndSettleClaim() {
         // A Claim budget without a limit.
         app.buttons["預算"].firstMatch.tap()

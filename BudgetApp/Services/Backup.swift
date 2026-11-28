@@ -23,6 +23,8 @@ struct BackupFile: Codable {
         // Optional so backups made before carry-over existed still decode.
         var carriesOver: Bool?, carryOverspend: Bool?, carryOverStart: Date?
         var showsDaily: Bool?
+        /// Per-period amounts (JSON); optional so older backups still decode.
+        var amountChanges: String?
     }
     struct RuleDTO: Codable {
         var id: UUID, categoryID: UUID?, budgetID: UUID, days: String
@@ -76,7 +78,7 @@ struct BackupFile: Codable {
                       anchorDay: $0.anchorDay, customStart: $0.customStart, customEnd: $0.customEnd,
                       isPinned: $0.isPinned, isArchived: $0.isArchived, sortOrder: $0.sortOrder,
                       carriesOver: $0.carriesOver, carryOverspend: $0.carryOverspend, carryOverStart: $0.carryOverStart,
-                      showsDaily: $0.showsDaily)
+                      showsDaily: $0.showsDaily, amountChanges: $0.amountChangesRaw)
         }
         budgetAdjustments = try context.fetch(FetchDescriptor<BudgetAdjustment>()).map {
             AdjustmentDTO(id: $0.id, transferID: $0.transferID, amount: $0.amount, date: $0.date, note: $0.note,
@@ -179,6 +181,7 @@ struct BackupFile: Codable {
             m.carryOverspend = b.carryOverspend ?? true
             m.carryOverStart = b.carryOverStart
             m.showsDaily = b.showsDaily ?? false
+            m.amountChangesRaw = b.amountChanges ?? ""
             context.insert(m)
             budgetMap[b.id] = m
         }

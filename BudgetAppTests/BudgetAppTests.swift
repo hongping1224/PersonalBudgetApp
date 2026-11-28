@@ -120,6 +120,43 @@ final class BudgetAppTests: XCTestCase {
         XCTAssertEqual(b.available(in: october), 1000)
     }
 
+    func testBudgetAmountPerPeriod() throws {
+        let b = Budget(name: "生活", amount: 1000, period: .monthly, anchorDay: 1)
+        context.insert(b)
+        let sep = b.interval(containing: date(2026, 9, 10))
+        let oct = b.interval(containing: date(2026, 10, 10))
+        let nov = b.interval(containing: date(2026, 11, 10))
+        let dec = b.interval(containing: date(2026, 12, 10))
+
+        b.setAmount(1500, for: oct, scope: .thisPeriod)
+        XCTAssertEqual([sep, oct, nov].map { b.amount(for: $0) }, [1000, 1500, 1000])
+
+        b.setAmount(2000, for: nov, scope: .thisAndLater)
+        XCTAssertEqual([sep, oct, nov, dec].map { b.amount(for: $0) }, [1000, 1500, 2000, 2000])
+
+        // This and later replaces later changes, keeps earlier ones.
+        b.setAmount(1200, for: oct, scope: .thisAndLater)
+        XCTAssertEqual([sep, oct, nov, dec].map { b.amount(for: $0) }, [1000, 1200, 1200, 1200])
+
+        // Carry-over adds up each period's own amount.
+        b.carriesOver = true
+        b.carryOverStart = date(2026, 9, 1)
+        XCTAssertEqual(b.carryIn(to: nov), 1000 + 1200)
+        XCTAssertEqual(b.available(in: nov), 1200 + 2200)
+
+        // Survives a backup.
+        try context.save()
+        let data = try BackupFile.encoder.encode(try BackupFile(context: context))
+        let decoded = try BackupFile.decoder.decode(BackupFile.self, from: data)
+        try decoded.restore(into: context)
+        let back = try XCTUnwrap(try context.fetch(FetchDescriptor<Budget>()).first)
+        XCTAssertEqual([sep, oct, nov, dec].map { back.amount(for: $0) }, [1000, 1200, 1200, 1200])
+
+        back.setAmount(800, for: nov, scope: .all)
+        XCTAssertEqual([sep, oct, dec].map { back.amount(for: $0) }, [800, 800, 800])
+        XCTAssertEqual(back.amountChangesRaw, "")
+    }
+
     func testBudgetTransferMovesAvailableAmount() throws {
         let lunch = Budget(name: "lunch", amount: 750, period: .weekly, anchorDay: 2)
         let dinner = Budget(name: "Dinner", amount: 1250, period: .weekly, anchorDay: 2)

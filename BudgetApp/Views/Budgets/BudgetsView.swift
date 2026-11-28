@@ -95,7 +95,7 @@ struct BudgetRow: View {
                     today.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 // The list stays short; how the amount adds up is on the detail page.
-                if interval != nil, let amount = budget.amount, carry != 0 || moved != 0 {
+                if let interval, let amount = budget.amount(for: interval), carry != 0 || moved != 0 {
                     let parts = ["本期 \(Money.plain(amount))"]
                         + (carry != 0 ? ["上期結轉 \(Money.string(carry, signed: true))"] : [])
                         + (moved != 0 ? ["轉移 \(Money.string(moved, signed: true))"] : [])
@@ -227,7 +227,7 @@ struct BudgetDetailView: View {
             }
             Button("編輯") { editingBudget = true }
         }
-        .sheet(isPresented: $editingBudget) { BudgetEditor(budget: budget) }
+        .sheet(isPresented: $editingBudget) { BudgetEditor(budget: budget, editedPeriod: interval) }
         .sheet(isPresented: $transferring) { BudgetTransferSheet(from: budget) }
         .sheet(item: $editingEntry) { EntryEditor(entry: $0) }
         .background { Color.clear.sheet(item: $settlingEntry) { ClaimSettleSheet(entry: $0) } }
@@ -401,6 +401,8 @@ private struct TrailingIconLabel: LabelStyle {
 
 struct BudgetEditor: View {
     let budget: Budget?
+    /// The period the amount is edited for (the one on screen); nil is the current one.
+    var editedPeriod: DateInterval? = nil
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -421,6 +423,10 @@ struct BudgetEditor: View {
     @State private var carryOverStart = Date.now
     @State private var showsDaily = false
     @State private var confirmDelete = false
+    @State private var askAmountScope = false
+
+    private var amountPeriod: DateInterval? { editedPeriod ?? budget?.currentInterval }
+    private var newAmount: Double? { Double(amountText.replacingOccurrences(of: ",", with: "")) }
 
     var body: some View {
         NavigationStack {
@@ -500,6 +506,13 @@ struct BudgetEditor: View {
                     dismiss()
                 }
             }
+            .confirmationDialog("新的金額要套用到哪幾期？", isPresented: $askAmountScope, titleVisibility: .visible) {
+                Button("只改這期") { save(scope: .thisPeriod) }
+                Button("這期和之後") { save(scope: .thisAndLater) }
+                Button("包含之前全部一起改") { save(scope: .all) }
+            } message: {
+                if let amountPeriod { Text("這期是 \(amountPeriod.shortLabel)。") }
+            }
             .onAppear(perform: load)
         }
     }
@@ -509,7 +522,7 @@ struct BudgetEditor: View {
         name = budget.name
         symbol = budget.symbol
         hasAmount = budget.amount != nil
-        amountText = budget.amount.map(Money.plain) ?? ""
+        amountText = (amountPeriod.flatMap(budget.amount(for:)) ?? budget.amount).map(Money.plain) ?? ""
         period = budget.period
         if period == .weekly { weekday = budget.anchorDay } else { monthDay = budget.anchorDay }
         customStart = budget.customStart
@@ -523,6 +536,17 @@ struct BudgetEditor: View {
     }
 
     private func save() {
+        // A different amount for a budget that already has periods: ask which periods it's for.
+        if let budget, let amountPeriod, hasAmount, budget.amount != nil, period == budget.period, period != .custom,
+           (period == .weekly ? weekday : monthDay) == budget.anchorDay,
+           let value = newAmount, value != budget.amount(for: amountPeriod) {
+            askAmountScope = true
+            return
+        }
+        save(scope: .all)
+    }
+
+    private func save(scope: BudgetAmountScope) {
         let target = budget ?? {
             let b = Budget(name: "", amount: nil, period: period)
             b.sortOrder = (allBudgets.map(\.sortOrder).max() ?? 0) + 1
@@ -531,7 +555,16 @@ struct BudgetEditor: View {
         }()
         target.name = name.trimmingCharacters(in: .whitespaces)
         target.symbol = symbol
-        target.amount = hasAmount ? Double(amountText.replacingOccurrences(of: ",", with: "")) : nil
+        if hasAmount, let value = newAmount, let amountPeriod, budget != nil, target.amount != nil {
+            if value != target.amount(for: amountPeriod) { target.setAmount(value, for: amountPeriod, scope: scope) }
+        } else {
+            target.amount = hasAmount ? newAmount : nil
+            target.amountChanges = []
+        }
+        // Other period lengths or start days don't line up with the old periods' amounts.
+        if target.period != period || target.anchorDay != (period == .weekly ? weekday : monthDay) {
+            target.amountChanges = []
+        }
         target.period = period
         target.anchorDay = period == .weekly ? weekday : monthDay
         target.customStart = customStart
